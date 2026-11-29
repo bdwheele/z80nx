@@ -1,9 +1,9 @@
+from copy import copy
+import logging
 import select
-import sys
 import tty
 import termios
 from typing import TextIO
-
 
 class CharDev:
     def __init__(self, read_handle: TextIO, write_handle: TextIO):
@@ -14,13 +14,27 @@ class CharDev:
             self.original_terminal = termios.tcgetattr(self.read_handle.fileno())
             self.raw = False
 
+        self.in_write_sequence = False
+        self.in_long_write = False
+        self.write_buffer = []
+
         
-
-
-
     def raw_mode(self):    
         if self.read_handle is not None and self.read_handle.isatty() and not self.raw:
-            tty.setraw(self.read_handle.fileno())
+            #tty.setraw(self.read_handle.fileno())
+            new_settings = termios.tcgetattr(self.read_handle.fileno())
+            # Disable canonical mode (line buffering) and echo on input
+            new_settings[3] &= ~(termios.ICANON | termios.ECHO)
+            # Optional: Disable Ctrl+C / Ctrl+Z signal generation (true raw input)
+            new_settings[3] &= ~termios.ISIG
+            # Optional: Disable Ctrl+S / Ctrl+Q software flow control and CR-to-NL translation
+            new_settings[0] &= ~(termios.IXON)
+            
+            # Require at least 1 byte with 0 timeout
+            new_settings[6][termios.VMIN] = 1
+            new_settings[6][termios.VTIME] = 0
+            
+            termios.tcsetattr(self.read_handle.fileno(), termios.TCSANOW, new_settings)
             self.raw = True
 
     def cooked_mode(self):
@@ -41,11 +55,122 @@ class CharDev:
     def read(self) -> int:
         if self.read_handle is None:
             return 0
-        x = self.read_handle.read(1)
-        return ord(x)
+        if self.read_handle.isatty():
+            # TODO: handle multiple character sequences
+            x = self.read_handle.read(1)
+            return ord(x)
+
+        else:
+            x = self.read_handle.read(1)
+            return ord(x)
 
     def write(self, char: int):
         if self.write_handle is None:
             return
-        self.write_handle.write(chr(char))
-        self.write_handle.flush()
+        if self.write_handle.isatty():
+            # TODO: interpret escape sequences
+            """
+            Function	            ADM-3A Code	 ADM-3A Hex	    VT100 Equivalent	VT100 Hex
+            Bell (Beep)	            ^G (BEL)	 0x07	        ^G (BEL)	            0x07
+            Cursor Left (Backspace)	^H (BS)	     0x08	        ESC [ D (or ^H)	        1B 5B 44
+            Cursor Down (Line Feed)	^J (LF)	     0x0A	        ESC [ B (or ^J)	        1B 5B 42
+            Cursor Up	            ^K (VT)	     0x0B	        ESC [ A 	            1B 5B 41
+            Cursor Right	        ^L (FF)	     0x0C	        ESC [ C	                1B 5B 43
+            Carriage Return	        ^M (CR)	     0x0D	        ^M (CR)	                0x0D
+            Unlock Keyboard	        ^N (SO)	     0x0E	        ESC [ 2 l (KAM reset)	1B 5B 32 6C
+            Lock Keyboard	        ^O (SI)	     0x0F	        ESC [ 2 h (KAM set)	    1B 5B 32 68
+            Clear Screen & Home	    ^Z (SUB)	 0x1A	        ESC [ 2 J ESC [ H	    1B 5B 32 4A 1B 5B 48
+            Cursor Home	            ^^ (RS)	     0x1E	        ESC [ H	                1B 5B 48
+            Direct Cursor Address	ESC = R C	 1B 3D <R> <C>	ESC [ <row> ; <col> H	1B 5B ... 3B ... 48
+            
+            ADM-3A+ Extensions. If your source software targets an ADM-3A+, 
+            it may also emit ESC T (Clear to End of Line) and 
+            ESC Y (Clear to End of Screen), which translate to 
+            VT100 ESC [ K and ESC [ J, respectively
+            
+            vt100_row = ord(adm3a_R) - 31 and vt100_col = ord(adm3a_C) - 31
+            
+            """
+            if self.in_write_sequence:
+                if self.in_long_write:
+                    self.write_buffer.append(char)
+                    if len(self.write_buffer) == 4:
+                        self.in_write_sequence = False
+                        self.in_long_write = False
+                        vt100_row = self.write_buffer[2] - 31
+                        vt100_col = self.write_buffer[3] - 31
+                        for c in f"\x1b[{vt100_row};{vt100_col}H":
+                            self.write_handle.write(c)
+                        self.write_handle.flush()
+                        self.write_buffer = []
+                else:
+                    match char:
+                        case 0x54:
+                            # ADM-3A+ clear to end of line
+                            bytelist = [0x1b, 0x5b, 0x4b]
+                            self.in_write_sequence = False
+                        case 0x59:
+                            # ADM-3A+ clear to end of screen
+                            bytelist = [0x1b, 0x5b, 0x4c]
+                            self.in_write_sequence = False
+                        case 0x3d:
+                            # Row column set
+                            self.in_long_write = True
+                            self.write_buffer.append(char)
+                        case _:
+                            # don't know what this is reset everything
+                            bytelist = [0x1b, char]
+                    if not self.in_write_sequence:
+                        for c in bytelist:
+                            self.write_handle.write(chr(c))
+                        self.in_write_sequence = False
+                        self.in_long_write = False
+                        self.write_handle.flush()                                
+            else:    
+                bytelist = []
+                match char:
+                    case 0x07:
+                        bytelist = [0x07]
+                    case 0x08:
+                        bytelist = [0x1b, 0x5b, 0x44]
+                    case 0x0a:
+                        #bytelist = [0x1b, 0x5b, 0x42]
+                        bytelist = [0x0a]                    
+                    case 0x0b:
+                        bytelist = [0x1b, 0x5b, 0x41]
+                    case 0x0c:
+                        bytelist = [0x1b, 0x5b, 0x43]
+                    case 0x0d:
+                        bytelist = [0x0d]
+                    case 0x0e:
+                        bytelist = [0x1b, 0x5b, 0x32, 0x6c]
+                    case 0x0f:
+                        bytelist = [0x1b, 0x5b, 0x32, 0x68]
+                    case 0x18:
+                        # kaypro:  clear to end of line
+                        bytelist = [0x1b, 0x5b, 0x4b]
+                    case 0x1a:
+                        bytelist = [0x1b, 0x5b, 0x32, 0x4a, 0x1b, 0x5b, 0x48]
+                    case 0x1b:
+                        # start a write sequence
+                        self.in_write_sequence = True
+                        self.in_long_write = False
+                        self.write_buffer = [0x1b]
+                    case 0x1e:
+                        bytelist = [0x1b, 0x5b, 0x48]
+    #Direct Cursor Address	ESC = R C	 1B 3D <R> <C>	ESC [ <row> ; <col> H	1B 5B ... 3B ... 48
+
+                    case _:
+                        if char not in (13, 10) and char < 32:
+                            logging.info(f"Writing character {char:x}")
+                        bytelist.append(char)
+                logging.info(f"Input: {char:x} => output: {[hex(x) for x in bytelist]}")
+                for c in bytelist:
+                    self.write_handle.write(chr(c))
+                self.write_handle.flush()
+        else:
+            self.write_handle.write(chr(char))
+            self.write_handle.flush()
+
+
+

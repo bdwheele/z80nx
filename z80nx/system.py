@@ -123,7 +123,7 @@ class System:
                 print("CDISK: ", self.mem_read_byte(0x04))
                 self.m.c = self.mem_read_byte(0x04)
             case _:
-                logging.debug(f"Unknown port {port:02x} write")
+                logging.warning(f"Unknown port {port:02x} write")
 
 
     def load_rom(self, filename: str):
