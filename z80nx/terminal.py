@@ -1,6 +1,7 @@
 from copy import copy
 import logging
 import select
+import time
 import tty
 import termios
 from typing import TextIO
@@ -65,6 +66,7 @@ class CharDev:
             return ord(x)
 
     def write(self, char: int):
+        time.sleep(0.025)
         if self.write_handle is None:
             return
         if self.write_handle.isatty():
@@ -93,8 +95,9 @@ class CharDev:
             """
             if self.in_write_sequence:
                 if self.in_long_write:
+                    logging.info(f"Continuing long sequence, with char {chr(char)}, {char:x}")
                     self.write_buffer.append(char)
-                    if len(self.write_buffer) == 4:
+                    if self.write_buffer[1] == 0x3d and len(self.write_buffer) == 4:
                         self.in_write_sequence = False
                         self.in_long_write = False
                         vt100_row = self.write_buffer[2] - 31
@@ -103,23 +106,107 @@ class CharDev:
                             self.write_handle.write(c)
                         self.write_handle.flush()
                         self.write_buffer = []
+                        logging.info("Terminal: " + f"set cursor at row {vt100_row} column {vt100_col}")
+                    elif self.write_buffer[1] == 0x42 and len(self.write_buffer) == 3:
+# Function	        Kaypro On (ESC B)	Kaypro Off (ESC C)	VT100 On	 VT100 Off
+# Inverse video	    ESC B 0	            ESC C 0	            ESC [ 7 m	 ESC [ 27 m (VT220+) or ESC [ 0 m (resets all)
+# Reduced intensity	ESC B 1	            ESC C 1	            ESC [ 2 m    ESC [ 22 m (VT220+) or ESC [ 0 m
+# Blinking	        ESC B 2	            ESC C 2	            ESC [ 5 m	 ESC [ 25 m (VT220+) or ESC [ 0 m
+# Underlining	    ESC B 3	            ESC C 3	            ESC [ 4 m	 ESC [ 24 m (VT220+) or ESC [ 0 m
+# Cursor visibility	ESC B 4 (hide)	    ESC C 4 (show)	    ESC [ ? 25 l ESC [ ? 25 h (VT220+ / ANSI)
+
+                        self.in_write_sequence = False
+                        self.in_long_write = False
+                        attr = self.write_buffer[2]
+                        out_bytes = []
+                        match chr(attr):
+                            case '0':
+                                logging.debug(f"Terminal: Kaypro inverse on")
+                                out_bytes  = [0x1b, 0x5b, 0x37, 0x6d]
+                            case '1':
+                                logging.debug(f"Terminal: Kaypro reduced intensity on")
+                                out_bytes  = [0x1b, 0x5b, 0x32, 0x6d]
+
+                            case '2':
+                                logging.debug(f"Terminal: Kaypro blinking on")
+                                out_bytes  = [0x1b, 0x5b, 0x35, 0x6d]
+
+                            case '3':
+                                logging.debug(f"Terminal: Kaypro underline on")
+                                out_bytes  = [0x1b, 0x5b, 0x34, 0x6d]
+                            case '4':
+                                logging.debug(f"Terminal: Kaypro cursor hide")
+                                out_bytes  = [0x1b, 0x5b, 0x3f, 0x32, 0x35, 0x6c]
+                            case _:
+                                logging.warning(f"Unknown character attribute to set: {attr}")
+                                out_bytes = self.write_buffer
+                        for c in out_bytes:
+                            self.write_handle.write(chr(c))
+                        self.write_handle.flush()
+                        self.write_buffer = []
+                    elif self.write_buffer[1] == 0x43 and len(self.write_buffer) == 3:
+                        self.in_write_sequence = False
+                        self.in_long_write = False
+                        attr = self.write_buffer[2]
+                        out_bytes = []
+                        match chr(attr):
+                            case '0':
+                                logging.debug(f"Terminal: Kaypro inverse off")
+                                out_bytes  = [0x1b, 0x5b, 0x32, 0x37, 0x6d]
+                            case '1':
+                                logging.debug(f"Terminal: Kaypro reduced intensity off")
+                                out_bytes  = [0x1b, 0x5b, 0x32, 0x32, 0x6d]
+
+                            case '2':
+                                logging.debug(f"Terminal: Kaypro blinking off")
+                                out_bytes  = [0x1b, 0x5b, 0x32, 0x35, 0x6d]
+
+                            case '3':
+                                logging.debug(f"Terminal: Kaypro underline off")
+                                out_bytes  = [0x1b, 0x5b, 0x32, 0x34, 0x6d]
+                            case '4':
+                                logging.debug(f"Terminal: Kaypro cursor show")
+                                out_bytes  = [0x1b, 0x5b, 0x3f, 0x32, 0x35, 0x68]
+                            case _:
+                                logging.warning(f"Unknown character attribute to clear: {attr}")
+                                out_bytes = self.write_buffer
+                        for c in out_bytes:
+                            self.write_handle.write(chr(c))
+
+                        self.write_handle.flush()
+                        self.write_buffer = []
                 else:
                     match char:
                         case 0x54:
                             # ADM-3A+ clear to end of line
                             bytelist = [0x1b, 0x5b, 0x4b]
                             self.in_write_sequence = False
+                            logging.info("Terminal: " + f"ADM-3A+ clear to end of line")
                         case 0x59:
                             # ADM-3A+ clear to end of screen
                             bytelist = [0x1b, 0x5b, 0x4c]
                             self.in_write_sequence = False
+                            logging.info("Terminal: " + f"ADM-3A+ clear to end of screen")
                         case 0x3d:
                             # Row column set
+                            logging.info("Terminal: " + f"Start of row/column set")
+                            self.in_long_write = True
+                            self.write_buffer.append(char)
+                        case 0x42:
+                            # kaypro: video attribute enable
+                            logging.info("Terminal: " + "start of attribute on")
+                            self.in_long_write = True
+                            self.write_buffer.append(char)
+                        case 0x43:
+                            # kaypro: video attribute disable
+                            logging.info("Terminal: " + "start of attribute off")
                             self.in_long_write = True
                             self.write_buffer.append(char)
                         case _:
                             # don't know what this is reset everything
+                            logging.info("Terminal: " + f"Invalid second escape character: {char:x}")
                             bytelist = [0x1b, char]
+                            self.in_write_sequence = False
                     if not self.in_write_sequence:
                         for c in bytelist:
                             self.write_handle.write(chr(c))
@@ -130,26 +217,34 @@ class CharDev:
                 bytelist = []
                 match char:
                     case 0x07:
+                        logging.info("Terminal: " + "bell")
                         bytelist = [0x07]
                     case 0x08:
+                        logging.info("Terminal: " + "left")
                         bytelist = [0x1b, 0x5b, 0x44]
                     case 0x0a:
                         #bytelist = [0x1b, 0x5b, 0x42]
                         bytelist = [0x0a]                    
                     case 0x0b:
+                        logging.info("Terminal: " + "up")
                         bytelist = [0x1b, 0x5b, 0x41]
                     case 0x0c:
+                        logging.info("Terminal: " + "right")
                         bytelist = [0x1b, 0x5b, 0x43]
                     case 0x0d:
                         bytelist = [0x0d]
                     case 0x0e:
+                        logging.info("Terminal: " + "unlock keyboard")
                         bytelist = [0x1b, 0x5b, 0x32, 0x6c]
                     case 0x0f:
+                        logging.info("Terminal: " + "lock keyboard")
                         bytelist = [0x1b, 0x5b, 0x32, 0x68]
                     case 0x18:
                         # kaypro:  clear to end of line
+                        logging.info("Terminal: " + "kaypro: clear to end of line")
                         bytelist = [0x1b, 0x5b, 0x4b]
                     case 0x1a:
+                        logging.info("Terminal: " + "clear screen and home")
                         bytelist = [0x1b, 0x5b, 0x32, 0x4a, 0x1b, 0x5b, 0x48]
                     case 0x1b:
                         # start a write sequence
@@ -157,6 +252,7 @@ class CharDev:
                         self.in_long_write = False
                         self.write_buffer = [0x1b]
                     case 0x1e:
+                        logging.info("Terminal: " + "cursor home")
                         bytelist = [0x1b, 0x5b, 0x48]
     #Direct Cursor Address	ESC = R C	 1B 3D <R> <C>	ESC [ <row> ; <col> H	1B 5B ... 3B ... 48
 
@@ -164,7 +260,7 @@ class CharDev:
                         if char not in (13, 10) and char < 32:
                             logging.info(f"Writing character {char:x}")
                         bytelist.append(char)
-                logging.info(f"Input: {char:x} => output: {[hex(x) for x in bytelist]}")
+                #logging.info(f"Input: {char:x} => output: {[hex(x) for x in bytelist]}")
                 for c in bytelist:
                     self.write_handle.write(chr(c))
                 self.write_handle.flush()
