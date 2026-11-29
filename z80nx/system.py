@@ -22,6 +22,7 @@ class System:
         self.dma = 0
         self.disks = [None, None, None]
         self.terminal = Terminal()
+        self.cold_boot = True
 
     def run(self):
         logging.debug("Starting emulation")
@@ -41,17 +42,27 @@ class System:
                      "console_output", "list output", "punch output", "reader in",
                      "home disk", "select disk", "set track", "set sector", "set dma",
                      "read block", "write block", "list status", "sector translate"]
+        while len(svc_names) < 256:
+            svc_names.append("unknown")
+        svc_names[255] = "regdump"
         port &= 0xff
-        if port > len(svc_names) - 1:
-            service = "unknown"
-        else:
-            service = svc_names[port]
+        service = svc_names[port]
         logging.debug(f"Port write {port:02x} ({service}), value {value:02x}.  PC={self.m.pc:04x}, AF={self.m.af:04x}, BC={self.m.bc:04x}, DE={self.m.de:04x}, SP={self.m.sp:04x}, HL={self.m.hl:04x}")
         match port:
             case 1:
                 # warm boot
                 self.memory_reset()
                 # self.disk_reset()
+
+                if self.cold_boot:
+                    # we're cold booting so we need to fudge the cdisk
+                    # value if we have a hard disk.
+                    if self.disks[2] is not None:
+                        self.mem_write_byte(0x04, 2)
+                    self.cold_boot = False
+
+                self.m.c = self.mem_read_byte(0x04)
+                
             case 2:
                 # console status, 0xff is something is waiting
                 s = select.select([sys.stdin.fileno()], [], [], 0)
@@ -117,6 +128,11 @@ class System:
                 # translate sector
                 # we translate 1:1
                 self.m.hl = self.m.bc
+            case 255:
+                # dump registers
+                logging.info(f"Port write {port:02x} ({service}), value {value:02x}.  PC={self.m.pc:04x}, AF={self.m.af:04x}, BC={self.m.bc:04x}, DE={self.m.de:04x}, SP={self.m.sp:04x}, HL={self.m.hl:04x}")
+                print("CDISK: ", self.mem_read_byte(0x04))
+                self.m.c = self.mem_read_byte(0x04)
             case _:
                 logging.debug(f"Unknown port {port:02x} write")
 

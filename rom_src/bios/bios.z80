@@ -7,8 +7,8 @@
     ;maclib cpmish
 
     extern CBASE, FBASE
-IOBYTE equ 0x0004
-CDISK  equ 0x0003
+IOBYTE equ 0x0003
+CDISK  equ 0x0004
 
     cseg
 
@@ -73,7 +73,7 @@ WBOOTE:
     ; image gets loaded on top the existing one so it's not a problem
     ; if it's exactly the same.  Could be interesting if it isnt.
     ; This also will initialize the Disk Parameter Tables based on the
-    ; configuraiton of the emulator
+    ; configuration of the emulator
     out (1), a
 
     ; set things up to call the CCP
@@ -88,6 +88,7 @@ WBOOTE:
 
     ld a, (CDISK)            ; current selected disk
     ld c, a
+    
     jp CBASE                 ; pass control to CCP
 
 ; The rest of the BIOS calls all just call the emulator and return
