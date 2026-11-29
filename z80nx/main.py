@@ -2,6 +2,9 @@
 import argparse
 import logging
 from pathlib import Path
+import sys
+
+from z80nx.terminal import CharDev
 from .disk import DiskFile, DiskNone
 from .system import System
 import yaml
@@ -32,6 +35,8 @@ def main():
         type = diskcfg['type']
         if type == 'file':
             system.disks[i] = DiskFile(system, diskcfg)
+    
+    system.terminal = CharDev(sys.stdin, sys.stdout) 
     system.run()    
 
 

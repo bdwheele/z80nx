@@ -1,12 +1,6 @@
 import logging
 from pathlib import Path
-import select
-import sys
-import termios
-import tty
-
-
-from .terminal import Terminal
+from .terminal import CharDev
 from z80 import Z80Machine
 
 class System:
@@ -21,7 +15,8 @@ class System:
         self.sector = 1
         self.dma = 0
         self.disks = [None, None, None]
-        self.terminal = Terminal()
+        #self.terminal = Terminal()
+        self.terminal: CharDev = None
         self.cold_boot = True
 
     def run(self):
@@ -34,7 +29,7 @@ class System:
 
     def handle_input(self, port: int) -> int:
         logging.debug(f"Reading port {port}")
-        pass
+        return 0xff
 
     def handle_output(self, port: int, value: int):
         logging.debug(f"Writing port {port & 0xff} with value {value}")
@@ -65,22 +60,16 @@ class System:
                 
             case 2:
                 # console status, 0xff is something is waiting
-                s = select.select([sys.stdin.fileno()], [], [], 0)
-                if not len(s[0]):
-                    self.m.a = 0
-                else:
-                    self.m.a = 0xff
+                self.m.a = self.terminal.status()
             case 3:
                 # console read
-                x = sys.stdin.read(1)
-                self.m.a = ord(x)
+                self.m.a = self.terminal.read()
                 if self.m.a == 0x03:
                     print("CTRL-C")
                     self.m.halted = True
             case 4:
                 # console write
-                sys.stdout.write(chr(self.m.c))
-                sys.stdout.flush()
+                self.terminal.write(self.m.c)
             case 5:
                 # list out
                 pass
@@ -135,6 +124,7 @@ class System:
                 self.m.c = self.mem_read_byte(0x04)
             case _:
                 logging.debug(f"Unknown port {port:02x} write")
+
 
     def load_rom(self, filename: str):
         self.rom = Path(filename).read_bytes()
