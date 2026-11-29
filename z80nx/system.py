@@ -63,10 +63,12 @@ class System:
                 self.m.a = self.terminal.status()
             case 3:
                 # console read
-                self.m.a = self.terminal.read()
-                if self.m.a == 0x03:
-                    print("CTRL-C")
+                x = self.terminal.read()
+                if x == 3 :
+                    print("<<EXIT>>")
                     self.m.halted = True
+                else:
+                    self.m.a = x
             case 4:
                 # console write
                 self.terminal.write(self.m.c)

@@ -18,7 +18,7 @@ class CharDev:
         self.in_write_sequence = False
         self.in_long_write = False
         self.write_buffer = []
-
+        self.read_buffer = []
         
     def raw_mode(self):    
         if self.read_handle is not None and self.read_handle.isatty() and not self.raw:
@@ -43,56 +43,119 @@ class CharDev:
             termios.tcsetattr(self.read_handle.fileno(), termios.TCSANOW, self.original_terminal)
             self.raw = False        
 
+    def update_read_buffer(self, timeout: float=0.001):
+        olen = len(self.read_buffer)
+        while True:
+            s = select.select([self.read_handle.fileno()], [], [], timeout)
+            if not len(s[0]):
+                break
+            self.read_buffer.append(ord(self.read_handle.read(1)))
+            
+        if len(self.read_buffer) != olen:
+            logging.info(f"Read buffer after change: {[hex(x) for x in self.read_buffer]}")
+
+
     def status(self) -> int:
         if self.read_handle is None:
             return 0
-        
-        s = select.select([self.read_handle.fileno()], [], [], 0)
-        if not len(s[0]):
-            return 0
-        else:
+        self.update_read_buffer()
+        if self.read_buffer:
             return 0xff
-
+        else:
+            return 0
+        
     def read(self) -> int:
         if self.read_handle is None:
             return 0
-        if self.read_handle.isatty():
-            # TODO: handle multiple character sequences
-            x = self.read_handle.read(1)
-            return ord(x)
+        while len(self.read_buffer) < 1:
+            self.update_read_buffer()
+        if not self.read_handle.isatty():
+            return self.read_buffer.pop(0)
 
-        else:
-            x = self.read_handle.read(1)
-            return ord(x)
+        # since we're a tty, we need to see what is in our buffer.  If
+        # the buffer starts with something other than escape, just pass
+        # it through
+        if self.read_buffer[0] != 0x1b:
+            return self.read_buffer.pop(0)
+        logging.info(f"Updating since I have an escape, bufer len: {len(self.read_buffer)}")
+        self.update_read_buffer(timeout=0.3)
+        logging.info(f"Update after  bufer len: {len(self.read_buffer)}")
+
+        # if we get here, we have an escape.  We need to differentiate
+        # between a lone escape and an escape sequence.  If the buffer
+        # length is 1 OR the 2nd chacter isn't '[' then it's not an
+        # escape sequence
+        if len(self.read_buffer) == 1 or self.read_buffer[1] != 0x5b:
+            return self.read_buffer.pop(0)
+
+        # so it looks like a CSI.  update the buffer to catch anything 
+        # that might be waiting
+        self.update_read_buffer()
+        logging.info(f"Updated since I have a csi, bufer len: {len(self.read_buffer)}")
+
+        if len(self.read_buffer) < 3:
+            # invalid escape...just return them.
+            return self.read_buffer.pop(0)
+
+        # so...the first few characters look like an escape.  Let's see
+        # if they match anything I'm looking for.
+        seq = (self.read_buffer.pop(0), self.read_buffer.pop(0), self.read_buffer.pop(0))
+        logging.info(f"Sequence: {seq}")
+        match seq:
+            case (0x1b, 0x5b, 0x41):
+                # up
+                self.read_buffer.insert(0, 0x0b)
+            case (0x1b, 0x5b, 0x42):
+                # down
+                self.read_buffer.insert(0, 0x0a)
+            case (0x1b, 0x5b, 0x43):
+                # right
+                self.read_buffer.insert(0, 0x0c)
+            case (0x1b, 0x5b, 0x44):
+                # left
+                self.read_buffer.insert(0, 0x08)
+            case (0x1b, 0x4F, 0x50):
+                # f1
+                return None
+            case _:
+                print(f"unknown escape: {seq}")
+
+        return self.read_buffer.pop(0)
+
+
 
     def write(self, char: int):
-        time.sleep(0.025)
+        #time.sleep(0.025)
         if self.write_handle is None:
             return
         if self.write_handle.isatty():
-            # TODO: interpret escape sequences
-            """
-            Function	            ADM-3A Code	 ADM-3A Hex	    VT100 Equivalent	VT100 Hex
-            Bell (Beep)	            ^G (BEL)	 0x07	        ^G (BEL)	            0x07
-            Cursor Left (Backspace)	^H (BS)	     0x08	        ESC [ D (or ^H)	        1B 5B 44
-            Cursor Down (Line Feed)	^J (LF)	     0x0A	        ESC [ B (or ^J)	        1B 5B 42
-            Cursor Up	            ^K (VT)	     0x0B	        ESC [ A 	            1B 5B 41
-            Cursor Right	        ^L (FF)	     0x0C	        ESC [ C	                1B 5B 43
-            Carriage Return	        ^M (CR)	     0x0D	        ^M (CR)	                0x0D
-            Unlock Keyboard	        ^N (SO)	     0x0E	        ESC [ 2 l (KAM reset)	1B 5B 32 6C
-            Lock Keyboard	        ^O (SI)	     0x0F	        ESC [ 2 h (KAM set)	    1B 5B 32 68
-            Clear Screen & Home	    ^Z (SUB)	 0x1A	        ESC [ 2 J ESC [ H	    1B 5B 32 4A 1B 5B 48
-            Cursor Home	            ^^ (RS)	     0x1E	        ESC [ H	                1B 5B 48
-            Direct Cursor Address	ESC = R C	 1B 3D <R> <C>	ESC [ <row> ; <col> H	1B 5B ... 3B ... 48
-            
-            ADM-3A+ Extensions. If your source software targets an ADM-3A+, 
-            it may also emit ESC T (Clear to End of Line) and 
-            ESC Y (Clear to End of Screen), which translate to 
-            VT100 ESC [ K and ESC [ J, respectively
-            
-            vt100_row = ord(adm3a_R) - 31 and vt100_col = ord(adm3a_C) - 31
-            
-            """
+            # Function	            ADM-3A Code	 ADM-3A Hex	    VT100 Equivalent	VT100 Hex
+            # Bell (Beep)	            ^G (BEL)	 0x07	        ^G (BEL)	            0x07
+            # Cursor Left (Backspace)	^H (BS)	     0x08	        ESC [ D (or ^H)	        1B 5B 44
+            # Cursor Down (Line Feed)	^J (LF)	     0x0A	        ESC [ B (or ^J)	        1B 5B 42
+            # Cursor Up	            ^K (VT)	     0x0B	        ESC [ A 	            1B 5B 41
+            # Cursor Right	        ^L (FF)	     0x0C	        ESC [ C	                1B 5B 43
+            # Carriage Return	        ^M (CR)	     0x0D	        ^M (CR)	                0x0D
+            # Unlock Keyboard	        ^N (SO)	     0x0E	        ESC [ 2 l (KAM reset)	1B 5B 32 6C
+            # Lock Keyboard	        ^O (SI)	     0x0F	        ESC [ 2 h (KAM set)	    1B 5B 32 68
+            # Clear Screen & Home	    ^Z (SUB)	 0x1A	        ESC [ 2 J ESC [ H	    1B 5B 32 4A 1B 5B 48
+            # Cursor Home	            ^^ (RS)	     0x1E	        ESC [ H	                1B 5B 48
+            # Direct Cursor Address	ESC = R C	 1B 3D <R> <C>	ESC [ <row> ; <col> H	1B 5B ... 3B ... 48
+            #
+            # ADM-3A+ Extensions. If your source software targets an ADM-3A+, 
+            # it may also emit ESC T (Clear to End of Line) and 
+            # ESC Y (Clear to End of Screen), which translate to 
+            # VT100 ESC [ K and ESC [ J, respectively
+            # 
+            # vt100_row = ord(adm3a_R) - 31 and vt100_col = ord(adm3a_C) - 31
+            # 
+            # Function	        Kaypro On (ESC B)	Kaypro Off (ESC C)	VT100 On	 VT100 Off
+            # Inverse video	    ESC B 0	            ESC C 0	            ESC [ 7 m	 ESC [ 27 m (VT220+) or ESC [ 0 m (resets all)
+            # Reduced intensity	ESC B 1	            ESC C 1	            ESC [ 2 m    ESC [ 22 m (VT220+) or ESC [ 0 m
+            # Blinking	        ESC B 2	            ESC C 2	            ESC [ 5 m	 ESC [ 25 m (VT220+) or ESC [ 0 m
+            # Underlining	    ESC B 3	            ESC C 3	            ESC [ 4 m	 ESC [ 24 m (VT220+) or ESC [ 0 m
+            # Cursor visibility	ESC B 4 (hide)	    ESC C 4 (show)	    ESC [ ? 25 l ESC [ ? 25 h (VT220+ / ANSI)
+
             if self.in_write_sequence:
                 if self.in_long_write:
                     logging.info(f"Continuing long sequence, with char {chr(char)}, {char:x}")
@@ -108,12 +171,6 @@ class CharDev:
                         self.write_buffer = []
                         logging.info("Terminal: " + f"set cursor at row {vt100_row} column {vt100_col}")
                     elif self.write_buffer[1] == 0x42 and len(self.write_buffer) == 3:
-# Function	        Kaypro On (ESC B)	Kaypro Off (ESC C)	VT100 On	 VT100 Off
-# Inverse video	    ESC B 0	            ESC C 0	            ESC [ 7 m	 ESC [ 27 m (VT220+) or ESC [ 0 m (resets all)
-# Reduced intensity	ESC B 1	            ESC C 1	            ESC [ 2 m    ESC [ 22 m (VT220+) or ESC [ 0 m
-# Blinking	        ESC B 2	            ESC C 2	            ESC [ 5 m	 ESC [ 25 m (VT220+) or ESC [ 0 m
-# Underlining	    ESC B 3	            ESC C 3	            ESC [ 4 m	 ESC [ 24 m (VT220+) or ESC [ 0 m
-# Cursor visibility	ESC B 4 (hide)	    ESC C 4 (show)	    ESC [ ? 25 l ESC [ ? 25 h (VT220+ / ANSI)
 
                         self.in_write_sequence = False
                         self.in_long_write = False
@@ -126,11 +183,9 @@ class CharDev:
                             case '1':
                                 logging.debug(f"Terminal: Kaypro reduced intensity on")
                                 out_bytes  = [0x1b, 0x5b, 0x32, 0x6d]
-
                             case '2':
                                 logging.debug(f"Terminal: Kaypro blinking on")
                                 out_bytes  = [0x1b, 0x5b, 0x35, 0x6d]
-
                             case '3':
                                 logging.debug(f"Terminal: Kaypro underline on")
                                 out_bytes  = [0x1b, 0x5b, 0x34, 0x6d]
@@ -187,14 +242,8 @@ class CharDev:
                             bytelist = [0x1b, 0x5b, 0x4c]
                             self.in_write_sequence = False
                             logging.info("Terminal: " + f"ADM-3A+ clear to end of screen")
-                        case 0x3d:
-                            # Row column set
-                            logging.info("Terminal: " + f"Start of row/column set")
-                            self.in_long_write = True
-                            self.write_buffer.append(char)
-                        case 0x42:
-                            # kaypro: video attribute enable
-                            logging.info("Terminal: " + "start of attribute on")
+                        case 0x3d | 0x42 | 0x43:
+                            # starting a longer write sequence
                             self.in_long_write = True
                             self.write_buffer.append(char)
                         case 0x43:
