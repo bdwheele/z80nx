@@ -64,7 +64,7 @@ class System:
             case 3:
                 # console read
                 x = self.terminal.read()
-                if x == 3 :
+                if x == -1 :
                     print("<<EXIT>>")
                     self.m.halted = True
                 else:

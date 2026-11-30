@@ -1,5 +1,7 @@
 from copy import copy
+import io
 import logging
+import os
 import select
 import time
 import tty
@@ -49,7 +51,7 @@ class CharDev:
             s = select.select([self.read_handle.fileno()], [], [], timeout)
             if not len(s[0]):
                 break
-            self.read_buffer.append(ord(self.read_handle.read(1)))
+            self.read_buffer.append(ord(os.read(self.read_handle.fileno(), 1)))
             
         if len(self.read_buffer) != olen:
             logging.info(f"Read buffer after change: {[hex(x) for x in self.read_buffer]}")
@@ -114,11 +116,13 @@ class CharDev:
             case (0x1b, 0x5b, 0x44):
                 # left
                 self.read_buffer.insert(0, 0x08)
-            case (0x1b, 0x4F, 0x50):
-                # f1
-                return None
+            case (0x1b, 0x5b, 0x46):
+                # end
+                return -1
             case _:
                 print(f"unknown escape: {seq}")
+                for x in reversed(seq):
+                    self.read_buffer.insert(0, x)
 
         return self.read_buffer.pop(0)
 
