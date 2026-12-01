@@ -23,8 +23,8 @@ BBASE:
     jp CONINE
     jp CONOUTE
     jp LISTE
-    jp PUNCHE
-    jp READERE
+    jp AUXOUTE
+    jp AUXINE
     jp HOMEE
     jp SELDSKE
     jp SETTRKE
@@ -33,7 +33,25 @@ BBASE:
     jp READE
     jp WRITEE
     jp LISTSTE
-    jp SECTRANE
+    jp SECTRNE
+    ; CP/M 3 entry points
+    jp CONOSTE
+    jp AUXISTE
+    jp AUXOSTE
+    jp DEVTBLE
+    jp DEVINIE
+    jp DRVTBLE
+    jp MULTIOE
+    jp FLUSHE
+    jp MOVEE
+    jp TIMEE
+    jp SELMEME
+    jp SETBNKE
+    jp XMOVEE
+    jp USERFE
+    jp RESERV1E
+    jp RESERV2E
+
 
 ; Actual BIOS entrypoints.
 ;
@@ -111,10 +129,10 @@ CONOUTE:
 LISTE:
     call_em(5)
 
-PUNCHE:
+AUXOUTE:
     call_em(6)
 
-READERE:
+AUXINE:
     call_em(7)
 
 HOMEE:
@@ -141,8 +159,58 @@ WRITEE:
 LISTSTE:
     call_em(15)
 
-SECTRANE:
+SECTRNE:
     call_em(16)
+
+CONOSTE:
+    call_em(17)
+
+AUXISTE:
+    call_em(18)
+
+AUXOSTE:
+    call_em(19)
+
+DEVTBLE:
+    call_em(20)
+
+DEVINI:
+    call_em(21)
+
+DRVTBLE:
+    call_em(22)
+
+MULTIOE:
+    call_em(23)
+
+FLUSHE:
+    call_em(24)
+
+MOVEE:
+    call_em(25)
+
+TIMEE:
+    call_em(26)
+
+SELMEME:
+    call_em(27)
+
+SETBNKE:
+    call_em(28)
+
+XMOVEE:
+    call_em(29)
+
+USERFE:
+    call_em(30)
+
+RESERV1E:
+    call_em(31)
+
+RESERV2E:
+    call_em(32)
+
+
 
     ; DPBASE is the start of the Disk Parameter Header.  It's public because
     ; the emulator may need to touch it or some of the things it refers to.

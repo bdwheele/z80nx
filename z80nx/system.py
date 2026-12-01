@@ -59,10 +59,12 @@ class System:
                 self.m.c = self.mem_read_byte(0x04)
                 
             case 2:
-                # console status, 0xff is something is waiting
+                # console status
+                # out: a=0xff is something is waiting, 0 otherwise
                 self.m.a = self.terminal.status()
             case 3:
                 # console read
+                # out: char in a
                 x = self.terminal.read()
                 if x == -1 :
                     print("<<EXIT>>")
@@ -71,22 +73,28 @@ class System:
                     self.m.a = x
             case 4:
                 # console write
+                # in: char in c
                 self.terminal.write(self.m.c)
             case 5:
                 # list out
-                pass
+                # in: char in c
+                ...
             case 6:
                 # punch out
-                pass
+                # in: char in c
+                ...
             case 7:
-                # reader in
-                pass
+                # reader in - 
+                # out: char in a
+                ...
             case 8:
                 # home disk
                 self.disks[self.disk].home()
                 self.track = 0
             case 9:
                 # select disk
+                # in: c = drive. e = init sel flag
+                # out: hl=dph, hl=0 if invalid drive
                 dsk = self.m.c
                 #print("Seldisk", dsk)
                 if dsk < 0 or dsk > 2 or self.disks[dsk] is None:
@@ -97,28 +105,104 @@ class System:
                     self.m.hl = self.dpbase + dsk * 16
             case 10:
                 # set track
+                # bc = track num
                 self.track = self.m.bc
             case 11:
                 # set sector
+                # bc = sector num
                 self.sector = self.m.bc
             case 12:
                 # set dma
+                # bc = dma address
                 self.dma = self.m.bc
             case 13:
                 # read block
+                # out: a = 0 no error, 1 = non-recov err, 0xff, disk changed
                 self.m.a = self.disks[self.disk].read()
                 pass
             case 14:
                 # write block
+                # in: c = deblock code
+                # out: a= 0 if no errr, 1 if physical error, 2 if read only, 0xff=media changed
                 self.m.a = self.disks[self.disk].write()
                 pass
             case 15:
                 # list status
+                # out: a = 0 not ready, 0xff if ready
                 pass
             case 16:
                 # translate sector
                 # we translate 1:1
+                # in: bc = logical sector, de = trans tbl address
+                # out: hl = physical sector number
                 self.m.hl = self.m.bc
+            case 17:
+                # console output status
+                # out: a = 0 if not ready, 0xff if ready
+                ...
+            case 18:
+                # aux in status
+                # out: a = 0 if not ready, 0xff if ready
+                ...
+            case 19:
+                # aux out status
+                # out: a = 0 if not ready, 0xff if ready
+                ...
+            case 20:
+                # return device table address
+                # out: hl = character device table address
+                ...
+            case 21:
+                # init char i/o devices
+                # in: c = device number
+                ...
+            case 22:
+                # return address of disk drive table
+                # out: hl = drive table address.  hl=fffeh if something?
+                ...
+            case 23:
+                # set number multiple sectors to be read/written
+                # in: c = multiple sector count
+                # TODO
+                self.m.a = 0
+            case 24:
+                # flush writes
+                # out: a = 0 if no error, 1 = physical error, 2 = r/o
+                # TODO
+                self.m.a = 0
+            case 25:
+                # memory to memory move
+                # in: hl = dest, de = source, bc=count
+                # out: hl and de point to next bytes following move (hl + bc?)
+                ...
+            case 26:
+                # time set/get signal
+                # in: c=get/set flag
+                # TODO
+                
+                self.m.a = 0
+            case 27:
+                # select bank
+                # in: a = memory bank
+                ...
+            case 28:
+                # specify bank for dma
+                # in: a = memory bank
+                ...
+            case 29:
+                # set bank when a buffer is in a bank other than 1 or 0
+                # in: b = dest bank, c = source bank
+                ...
+            case 30:
+                # reserved for system implementor
+                ...
+            case 31:
+                # reserved for future
+                ...
+            case 32:
+                # reserved for future
+                ...
+
             case 255:
                 # dump registers
                 logging.info(f"Port write {port:02x} ({service}), value {value:02x}.  PC={self.m.pc:04x}, AF={self.m.af:04x}, BC={self.m.bc:04x}, DE={self.m.de:04x}, SP={self.m.sp:04x}, HL={self.m.hl:04x}")
